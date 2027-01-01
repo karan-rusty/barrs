@@ -1,32 +1,82 @@
-use niri_ipc::Request;
+use gtk4::prelude::*;
 use niri_ipc::socket::Socket;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
+use niri_ipc::{Action, Request, WorkspaceReferenceArg};
 
-// TODO: copy paste of workspaces()
-pub fn window_title(config: &serde_json::Value) -> gtk4::Label {
-    let label = gtk4::Label::new(None);
-    if let Some(max) = config["max-length"].as_i64() {
-        label.set_max_width_chars(max as i32);
-        label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    }
+/// Runs `pick` after every niri event and sends the result when it changed.
+pub fn listen<T: PartialEq + Clone + Send + 'static>(
+    pick: impl Fn(&EventStreamState) -> T + Send + 'static,
+) -> async_channel::Receiver<T> {
     let (tx, rx) = async_channel::unbounded();
     std::thread::spawn(move || {
         let mut socket = Socket::connect().unwrap();
         socket.send(Request::EventStream).unwrap().unwrap();
         let mut next_event = socket.read_events();
         let mut state = EventStreamState::default();
+        let mut last = None;
         loop {
             state.apply(next_event().unwrap());
-            let focused = state.windows.windows.values().find(|w| w.is_focused);
-            let title = focused.and_then(|w| w.title.clone()).unwrap_or_default();
-            tx.send_blocking(title).unwrap();
+            let new = Some(pick(&state));
+            if new != last {
+                last = new.clone();
+                tx.send_blocking(new.unwrap()).unwrap();
+            }
         }
+    });
+    rx
+}
+
+pub fn window_title(config: &serde_json::Value) -> gtk4::Label {
+    let label = gtk4::Label::new(None);
+    let max = config["max-length"].as_u64().unwrap_or(1000) as usize;
+    let rx = listen(|state| {
+        let focused = state.windows.windows.values().find(|w| w.is_focused);
+        focused.and_then(|w| w.title.clone()).unwrap_or_default()
     });
     let l = label.clone();
     gtk4::glib::spawn_future_local(async move {
         while let Ok(title) = rx.recv().await {
-            l.set_text(&title);
+            let mut short: String = title.chars().take(max).collect();
+            if short != title {
+                short.push('…');
+            }
+            l.set_text(&short);
         }
     });
     label
+}
+
+pub fn workspaces() -> gtk4::Box {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    let rx = listen(|state| {
+        let mut list: Vec<_> = state.workspaces.workspaces.values().cloned().collect();
+        list.sort_by_key(|w| w.idx);
+        list
+    });
+    let buttons = row.clone();
+    gtk4::glib::spawn_future_local(async move {
+        while let Ok(list) = rx.recv().await {
+            while let Some(old) = buttons.first_child() {
+                buttons.remove(&old);
+            }
+            for w in list {
+                let button = gtk4::Button::with_label(&w.idx.to_string());
+                if w.is_active {
+                    button.add_css_class("active");
+                }
+                button.connect_clicked(move |_| focus_workspace(w.id));
+                buttons.append(&button);
+            }
+        }
+    });
+    row
+}
+
+fn focus_workspace(id: u64) {
+    let action = Action::FocusWorkspace {
+        reference: WorkspaceReferenceArg::Id(id),
+        skip_animation: false,
+    };
+    let mut socket = Socket::connect().unwrap();
+    socket.send(Request::Action(action)).unwrap().unwrap();
 }

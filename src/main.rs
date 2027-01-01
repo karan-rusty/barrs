@@ -2,9 +2,6 @@ mod niri;
 
 use gtk4::prelude::*;
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
-use niri_ipc::socket::Socket;
-use niri_ipc::state::{EventStreamState, EventStreamStatePart};
-use niri_ipc::{Action, Request, WorkspaceReferenceArg};
 
 fn icon(config: &serde_json::Value, percent: usize) -> String {
     let Some(icons) = config["format-icons"].as_array() else {
@@ -12,52 +9,6 @@ fn icon(config: &serde_json::Value, percent: usize) -> String {
     };
     let i = percent * icons.len() / 100;
     icons[i.min(icons.len() - 1)].as_str().unwrap().to_string()
-}
-
-fn workspaces() -> gtk4::Box {
-    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
-    let (tx, rx) = async_channel::unbounded();
-    std::thread::spawn(move || {
-        let mut socket = Socket::connect().unwrap();
-        socket.send(Request::EventStream).unwrap().unwrap();
-        let mut next_event = socket.read_events();
-        let mut state = EventStreamState::default();
-        let mut last = Vec::new();
-        loop {
-            state.apply(next_event().unwrap());
-            let mut list: Vec<_> = state.workspaces.workspaces.values().cloned().collect();
-            list.sort_by_key(|w| w.idx);
-            if list != last {
-                last = list.clone();
-                tx.send_blocking(list).unwrap();
-            }
-        }
-    });
-    let buttons = row.clone();
-    gtk4::glib::spawn_future_local(async move {
-        while let Ok(list) = rx.recv().await {
-            while let Some(old) = buttons.first_child() {
-                buttons.remove(&old);
-            }
-            for w in list {
-                let button = gtk4::Button::with_label(&w.idx.to_string());
-                if w.is_active {
-                    button.add_css_class("active");
-                }
-                button.connect_clicked(move |_| {
-                    let reference = WorkspaceReferenceArg::Id(w.id);
-                    let action = Action::FocusWorkspace {
-                        reference,
-                        skip_animation: false,
-                    };
-                    let mut socket = Socket::connect().unwrap();
-                    socket.send(Request::Action(action)).unwrap().unwrap();
-                });
-                buttons.append(&button);
-            }
-        }
-    });
-    row
 }
 
 fn main() {
@@ -90,7 +41,7 @@ fn main() {
             for module in config[key].as_array().unwrap() {
                 let name = module.as_str().unwrap();
                 if name == "niri/workspaces" {
-                    side.append(&workspaces());
+                    side.append(&niri::workspaces());
                     continue;
                 }
                 if name == "niri/window" {
