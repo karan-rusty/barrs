@@ -5,16 +5,37 @@ fn main() {
     let app = gtk4::Application::new(Some("dev.barrs"), Default::default());
     app.connect_activate(|app| {
         let window = gtk4::ApplicationWindow::new(app);
-        let text = std::fs::read_to_string("/home/ark/Projects/barrs/config.json").unwrap();
-        let config: serde_json::Value = serde_json::from_str(&text).unwrap();
-        println!("{config:#}");
+        let path = std::env::home_dir()
+            .unwrap()
+            .join(".config/waybar/config.jsonc");
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut config: serde_json::Value = json5::from_str(&text).unwrap();
+
+        if config.is_array() {
+            config = config[0].take();
+        }
 
         let bar = gtk4::CenterBox::new();
-        let left = gtk4::Label::new(Some("left"));
         let clock = gtk4::Label::new(Some("clock"));
-        let right = gtk4::Label::new(Some("right"));
+        let left = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        let center = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        for (key, side) in [
+            ("modules-left", &left),
+            ("modules-center", &center),
+            ("modules-right", &right),
+        ] {
+            for module in config[key].as_array().unwrap() {
+                let name = module.as_str().unwrap();
+                if name == "clock" {
+                    side.append(&clock);
+                } else {
+                    side.append(&gtk4::Label::new(Some(name)));
+                }
+            }
+        }
         bar.set_start_widget(Some(&left));
-        bar.set_center_widget(Some(&clock));
+        bar.set_center_widget(Some(&center));
         bar.set_end_widget(Some(&right));
         window.set_child(Some(&bar));
         window.init_layer_shell();
