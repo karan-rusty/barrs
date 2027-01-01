@@ -1,0 +1,6 @@
+{
+  "position": "top",
+  "modules-left": ["cpu"],
+  "modules-center": ["clock"],
+  "modules-right": ["memory", "battery"]
+}
