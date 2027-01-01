@@ -1,8 +1,8 @@
 use gtk4::prelude::*;
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
-use niri_ipc::Request;
 use niri_ipc::socket::Socket;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
+use niri_ipc::{Action, Request, WorkspaceReferenceArg};
 
 fn icon(config: &serde_json::Value, percent: usize) -> String {
     let Some(icons) = config["format-icons"].as_array() else {
@@ -34,7 +34,6 @@ fn workspaces() -> gtk4::Box {
     let buttons = row.clone();
     gtk4::glib::spawn_future_local(async move {
         while let Ok(list) = rx.recv().await {
-            println!("redraw {} workspaces", list.len());
             while let Some(old) = buttons.first_child() {
                 buttons.remove(&old);
             }
@@ -43,11 +42,45 @@ fn workspaces() -> gtk4::Box {
                 if w.is_active {
                     button.add_css_class("active");
                 }
+                button.connect_clicked(move |_| {
+                    let reference = WorkspaceReferenceArg::Id(w.id);
+                    let action = Action::FocusWorkspace {
+                        reference,
+                        skip_animation: false,
+                    };
+                    let mut socket = Socket::connect().unwrap();
+                    socket.send(Request::Action(action)).unwrap().unwrap();
+                });
                 buttons.append(&button);
             }
         }
     });
     row
+}
+
+// TODO: copy paste of workspaces()
+fn window_title() -> gtk4::Label {
+    let label = gtk4::Label::new(None);
+    let (tx, rx) = async_channel::unbounded();
+    std::thread::spawn(move || {
+        let mut socket = Socket::connect().unwrap();
+        socket.send(Request::EventStream).unwrap().unwrap();
+        let mut next_event = socket.read_events();
+        let mut state = EventStreamState::default();
+        loop {
+            state.apply(next_event().unwrap());
+            let focused = state.windows.windows.values().find(|w| w.is_focused);
+            let title = focused.and_then(|w| w.title.clone()).unwrap_or_default();
+            tx.send_blocking(title).unwrap();
+        }
+    });
+    let l = label.clone();
+    gtk4::glib::spawn_future_local(async move {
+        while let Ok(title) = rx.recv().await {
+            l.set_text(&title);
+        }
+    });
+    label
 }
 
 fn main() {
@@ -81,6 +114,10 @@ fn main() {
                 let name = module.as_str().unwrap();
                 if name == "niri/workspaces" {
                     side.append(&workspaces());
+                    continue;
+                }
+                if name == "niri/window" {
+                    side.append(&window_title());
                     continue;
                 }
                 let label = gtk4::Label::new(Some(name));
