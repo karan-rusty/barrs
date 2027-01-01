@@ -16,7 +16,7 @@ fn main() {
         }
 
         let bar = gtk4::CenterBox::new();
-        let clock = gtk4::Label::new(Some("clock"));
+        let mut labels = Vec::new();
         let left = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
         let center = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
         let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
@@ -27,11 +27,9 @@ fn main() {
         ] {
             for module in config[key].as_array().unwrap() {
                 let name = module.as_str().unwrap();
-                if name == "clock" {
-                    side.append(&clock);
-                } else {
-                    side.append(&gtk4::Label::new(Some(name)));
-                }
+                let label = gtk4::Label::new(Some(name));
+                side.append(&label);
+                labels.push((name.to_string(), label, config[name].clone()));
             }
         }
         bar.set_start_widget(Some(&left));
@@ -46,9 +44,24 @@ fn main() {
         window.set_anchor(Edge::Right, true);
         window.present();
 
+        let mut sys = sysinfo::System::new_all().unwrap();
         gtk4::glib::timeout_add_seconds_local(1, move || {
-            let now = chrono::Local::now().format("%H:%M:%S").to_string();
-            clock.set_text(&now);
+            sys.refresh_all();
+            sys.refresh_memory();
+            for (name, label, config) in &labels {
+                let format = config["format"].as_str();
+                if name == "clock" {
+                    let now = chrono::Local::now().format("%H:%M:%S").to_string();
+                    label.set_text(&now);
+                } else if name == "cpu" {
+                    let usage = format!("{:.0}", sys.global_cpu_usage());
+                    label.set_text(&format.unwrap_or("{usage}%").replace("{usage}", &usage));
+                } else if name == "memory" {
+                    let used = sys.used_memory() * 100 / sys.total_memory();
+                    let used = used.to_string();
+                    label.set_text(&format.unwrap_or("{}%").replace("{percentage}", &used));
+                }
+            }
             gtk4::glib::ControlFlow::Continue
         });
     });
