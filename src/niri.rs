@@ -1,9 +1,10 @@
-use gtk4::prelude::*;
+use gtk::prelude::*;
+use gtk4 as gtk;
 use niri_ipc::socket::Socket;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
 use niri_ipc::{Action, Request, WorkspaceReferenceArg};
 
-/// Runs `pick` after every niri event and sends the result when it changed.
+/// Runs `pick` after every niri event
 pub fn listen<T: PartialEq + Clone + Send + 'static>(
     pick: impl Fn(&EventStreamState) -> T + Send + 'static,
 ) -> async_channel::Receiver<T> {
@@ -26,15 +27,16 @@ pub fn listen<T: PartialEq + Clone + Send + 'static>(
     rx
 }
 
-pub fn window_title(config: &serde_json::Value) -> gtk4::Label {
-    let label = gtk4::Label::new(None);
+pub fn window_title(config: &serde_json::Value) -> gtk::Label {
+    let label = gtk::Label::new(None);
+    label.set_widget_name("window");
     let max = config["max-length"].as_u64().unwrap_or(1000) as usize;
     let rx = listen(|state| {
         let focused = state.windows.windows.values().find(|w| w.is_focused);
         focused.and_then(|w| w.title.clone()).unwrap_or_default()
     });
     let l = label.clone();
-    gtk4::glib::spawn_future_local(async move {
+    gtk::glib::spawn_future_local(async move {
         while let Ok(title) = rx.recv().await {
             let mut short: String = title.chars().take(max).collect();
             if short != title {
@@ -46,21 +48,22 @@ pub fn window_title(config: &serde_json::Value) -> gtk4::Label {
     label
 }
 
-pub fn workspaces() -> gtk4::Box {
-    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+pub fn workspaces() -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    row.set_widget_name("workspaces");
     let rx = listen(|state| {
         let mut list: Vec<_> = state.workspaces.workspaces.values().cloned().collect();
         list.sort_by_key(|w| w.idx);
         list
     });
     let buttons = row.clone();
-    gtk4::glib::spawn_future_local(async move {
+    gtk::glib::spawn_future_local(async move {
         while let Ok(list) = rx.recv().await {
             while let Some(old) = buttons.first_child() {
                 buttons.remove(&old);
             }
             for w in list {
-                let button = gtk4::Button::with_label(&w.idx.to_string());
+                let button = gtk::Button::with_label(&w.idx.to_string());
                 if w.is_active {
                     button.add_css_class("active");
                 }

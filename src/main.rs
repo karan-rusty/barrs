@@ -1,6 +1,7 @@
 mod niri;
 
-use gtk4::prelude::*;
+use gtk::prelude::*;
+use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
 fn icon(config: &serde_json::Value, percent: usize) -> String {
@@ -12,27 +13,35 @@ fn icon(config: &serde_json::Value, percent: usize) -> String {
 }
 
 fn main() {
-    let app = gtk4::Application::new(Some("dev.barrs"), Default::default());
+    let app = gtk::Application::new(Some("dev.barrs"), Default::default());
     app.connect_activate(|app| {
-        let window = gtk4::ApplicationWindow::new(app);
-        let path = match std::env::args().nth(1) {
+        let window = gtk::ApplicationWindow::new(app);
+        let path: std::path::PathBuf = match std::env::args().nth(1) {
             Some(path) => path.into(),
             None => std::env::home_dir()
                 .unwrap()
                 .join(".config/waybar/config.jsonc"),
         };
-        let text = std::fs::read_to_string(path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
         let mut config: serde_json::Value = json5::from_str(&text).unwrap();
 
         if config.is_array() {
             config = config[0].take();
         }
 
-        let bar = gtk4::CenterBox::new();
+        let css = gtk::CssProvider::new();
+        css.load_from_path(path.with_file_name("style.css"));
+        gtk::style_context_add_provider_for_display(
+            &gtk::gdk::Display::default().unwrap(),
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_USER,
+        );
+
+        let bar = gtk::CenterBox::new();
         let mut labels = Vec::new();
-        let left = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-        let center = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-        let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        let left = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let center = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let right = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         for (key, side) in [
             ("modules-left", &left),
             ("modules-center", &center),
@@ -48,7 +57,9 @@ fn main() {
                     side.append(&niri::window_title(&config[name]));
                     continue;
                 }
-                let label = gtk4::Label::new(Some(name));
+                let label = gtk::Label::new(Some(name));
+                // custom/ntif is #custom-notif in css
+                label.set_widget_name(&name.replace("/", "-"));
                 side.append(&label);
                 labels.push((name.to_string(), label, config[name].clone()));
             }
@@ -57,6 +68,10 @@ fn main() {
         bar.set_center_widget(Some(&center));
         bar.set_end_widget(Some(&right));
         window.set_child(Some(&bar));
+        window.set_widget_name("waybar");
+        if let Some(name) = config["name"].as_str() {
+            window.add_css_class(name);
+        }
         window.init_layer_shell();
         window.set_layer(Layer::Top);
         window.auto_exclusive_zone_enable();
@@ -66,7 +81,7 @@ fn main() {
         window.present();
 
         let mut sys = sysinfo::System::new_all().unwrap();
-        gtk4::glib::timeout_add_seconds_local(1, move || {
+        gtk::glib::timeout_add_seconds_local(1, move || {
             sys.refresh_all();
             sys.refresh_memory();
             for (name, label, config) in &labels {
@@ -115,7 +130,7 @@ fn main() {
                     );
                 }
             }
-            gtk4::glib::ControlFlow::Continue
+            gtk::glib::ControlFlow::Continue
         });
     });
     app.run_with_args::<&str>(&[]);
