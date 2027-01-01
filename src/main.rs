@@ -1,3 +1,5 @@
+mod niri;
+
 use gtk4::prelude::*;
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 use niri_ipc::socket::Socket;
@@ -58,31 +60,6 @@ fn workspaces() -> gtk4::Box {
     row
 }
 
-// TODO: copy paste of workspaces()
-fn window_title() -> gtk4::Label {
-    let label = gtk4::Label::new(None);
-    let (tx, rx) = async_channel::unbounded();
-    std::thread::spawn(move || {
-        let mut socket = Socket::connect().unwrap();
-        socket.send(Request::EventStream).unwrap().unwrap();
-        let mut next_event = socket.read_events();
-        let mut state = EventStreamState::default();
-        loop {
-            state.apply(next_event().unwrap());
-            let focused = state.windows.windows.values().find(|w| w.is_focused);
-            let title = focused.and_then(|w| w.title.clone()).unwrap_or_default();
-            tx.send_blocking(title).unwrap();
-        }
-    });
-    let l = label.clone();
-    gtk4::glib::spawn_future_local(async move {
-        while let Ok(title) = rx.recv().await {
-            l.set_text(&title);
-        }
-    });
-    label
-}
-
 fn main() {
     let app = gtk4::Application::new(Some("dev.barrs"), Default::default());
     app.connect_activate(|app| {
@@ -117,7 +94,7 @@ fn main() {
                     continue;
                 }
                 if name == "niri/window" {
-                    side.append(&window_title());
+                    side.append(&niri::window_title(&config[name]));
                     continue;
                 }
                 let label = gtk4::Label::new(Some(name));
