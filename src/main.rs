@@ -1,19 +1,65 @@
 use gtk4::prelude::*;
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use niri_ipc::Request;
+use niri_ipc::socket::Socket;
+use niri_ipc::state::{EventStreamState, EventStreamStatePart};
 
 fn icon(config: &serde_json::Value, percent: usize) -> String {
-    let icons = config["format-icons"].as_array().unwrap();
+    let Some(icons) = config["format-icons"].as_array() else {
+        return String::new();
+    };
     let i = percent * icons.len() / 100;
     icons[i.min(icons.len() - 1)].as_str().unwrap().to_string()
+}
+
+fn workspaces() -> gtk4::Box {
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    let (tx, rx) = async_channel::unbounded();
+    std::thread::spawn(move || {
+        let mut socket = Socket::connect().unwrap();
+        socket.send(Request::EventStream).unwrap().unwrap();
+        let mut next_event = socket.read_events();
+        let mut state = EventStreamState::default();
+        let mut last = Vec::new();
+        loop {
+            state.apply(next_event().unwrap());
+            let mut list: Vec<_> = state.workspaces.workspaces.values().cloned().collect();
+            list.sort_by_key(|w| w.idx);
+            if list != last {
+                last = list.clone();
+                tx.send_blocking(list).unwrap();
+            }
+        }
+    });
+    let buttons = row.clone();
+    gtk4::glib::spawn_future_local(async move {
+        while let Ok(list) = rx.recv().await {
+            println!("redraw {} workspaces", list.len());
+            while let Some(old) = buttons.first_child() {
+                buttons.remove(&old);
+            }
+            for w in list {
+                let button = gtk4::Button::with_label(&w.idx.to_string());
+                if w.is_active {
+                    button.add_css_class("active");
+                }
+                buttons.append(&button);
+            }
+        }
+    });
+    row
 }
 
 fn main() {
     let app = gtk4::Application::new(Some("dev.barrs"), Default::default());
     app.connect_activate(|app| {
         let window = gtk4::ApplicationWindow::new(app);
-        let path = std::env::home_dir()
-            .unwrap()
-            .join(".config/waybar/config.jsonc");
+        let path = match std::env::args().nth(1) {
+            Some(path) => path.into(),
+            None => std::env::home_dir()
+                .unwrap()
+                .join(".config/waybar/config.jsonc"),
+        };
         let text = std::fs::read_to_string(path).unwrap();
         let mut config: serde_json::Value = json5::from_str(&text).unwrap();
 
@@ -33,6 +79,10 @@ fn main() {
         ] {
             for module in config[key].as_array().unwrap() {
                 let name = module.as_str().unwrap();
+                if name == "niri/workspaces" {
+                    side.append(&workspaces());
+                    continue;
+                }
                 let label = gtk4::Label::new(Some(name));
                 side.append(&label);
                 labels.push((name.to_string(), label, config[name].clone()));
@@ -76,6 +126,7 @@ fn main() {
                         &format
                             .unwrap_or("{}%")
                             .replace("{percentage}", &used.to_string())
+                            .replace("{}", &used.to_string())
                             .replace("{icon}", &icon(config, used)),
                     );
                 } else if name == "battery" {
@@ -102,5 +153,5 @@ fn main() {
             gtk4::glib::ControlFlow::Continue
         });
     });
-    app.run();
+    app.run_with_args::<&str>(&[]);
 }
