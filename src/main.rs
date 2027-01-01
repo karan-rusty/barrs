@@ -1,6 +1,12 @@
 use gtk4::prelude::*;
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
 
+fn icon(config: &serde_json::Value, percent: usize) -> String {
+    let icons = config["format-icons"].as_array().unwrap();
+    let i = percent * icons.len() / 100;
+    icons[i.min(icons.len() - 1)].as_str().unwrap().to_string()
+}
+
 fn main() {
     let app = gtk4::Application::new(Some("dev.barrs"), Default::default());
     app.connect_activate(|app| {
@@ -51,15 +57,46 @@ fn main() {
             for (name, label, config) in &labels {
                 let format = config["format"].as_str();
                 if name == "clock" {
-                    let now = chrono::Local::now().format("%H:%M:%S").to_string();
-                    label.set_text(&now);
+                    let format = format
+                        .unwrap_or("{:%H:%M}")
+                        .replace("{:", "")
+                        .replace("}", "");
+                    label.set_markup(&chrono::Local::now().format(&format).to_string());
                 } else if name == "cpu" {
-                    let usage = format!("{:.0}", sys.global_cpu_usage());
-                    label.set_text(&format.unwrap_or("{usage}%").replace("{usage}", &usage));
+                    let usage = sys.global_cpu_usage() as usize;
+                    label.set_markup(
+                        &format
+                            .unwrap_or("{usage}%")
+                            .replace("{percentage}", &usage.to_string())
+                            .replace("{icon}", &icon(config, usage)),
+                    );
                 } else if name == "memory" {
-                    let used = sys.used_memory() * 100 / sys.total_memory();
-                    let used = used.to_string();
-                    label.set_text(&format.unwrap_or("{}%").replace("{percentage}", &used));
+                    let used = (sys.used_memory() * 100 / sys.total_memory()) as usize;
+                    label.set_markup(
+                        &format
+                            .unwrap_or("{}%")
+                            .replace("{percentage}", &used.to_string())
+                            .replace("{icon}", &icon(config, used)),
+                    );
+                } else if name == "battery" {
+                    let read = |file: &str| {
+                        let path = format!("/sys/class/power_supply/BAT0/{file}");
+                        std::fs::read_to_string(path).unwrap().trim().to_string()
+                    };
+                    let capacity = read("capacity");
+                    let mut text = format.unwrap_or("{capacity}%").to_string();
+                    if read("status") == "Charging" {
+                        text = config["format-charging"]
+                            .as_str()
+                            .unwrap_or(&text)
+                            .to_string();
+                    }
+                    let icon = icon(config, capacity.parse().unwrap());
+                    label.set_markup(
+                        &text
+                            .replace("{capacity}", &capacity)
+                            .replace("{icon}", &icon),
+                    );
                 }
             }
             gtk4::glib::ControlFlow::Continue
