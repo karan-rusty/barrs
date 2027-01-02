@@ -1,8 +1,8 @@
+mod custom;
 mod niri;
 
 use gtk::prelude::*;
-use gtk4 as gtk;
-use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use gtk_layer_shell::{Edge, Layer, LayerShell};
 
 fn icon(config: &serde_json::Value, percent: usize) -> String {
     let Some(icons) = config["format-icons"].as_array() else {
@@ -10,6 +10,13 @@ fn icon(config: &serde_json::Value, percent: usize) -> String {
     };
     let i = percent * icons.len() / 100;
     icons[i.min(icons.len() - 1)].as_str().unwrap().to_string()
+}
+
+fn wrap(module: &impl IsA<gtk::Widget>) -> gtk::EventBox {
+    module.style_context().add_class("module");
+    let event_box = gtk::EventBox::new();
+    event_box.add(module);
+    event_box
 }
 
 fn main() {
@@ -30,18 +37,39 @@ fn main() {
         }
 
         let css = gtk::CssProvider::new();
-        css.load_from_path(path.with_file_name("style.css"));
-        gtk::style_context_add_provider_for_display(
-            &gtk::gdk::Display::default().unwrap(),
+        let css_path = path.with_file_name("style.css");
+        css.connect_parsing_error(|_, section, error| {
+            let file = section
+                .file()
+                .and_then(|f| f.basename())
+                .unwrap_or_default();
+            let line = section.start_line() + 1;
+            println!("{}:{line}: {}", file.display(), error.message());
+        });
+        let _ = css.load_from_path(css_path.to_str().unwrap());
+        let monitor = gtk::gio::File::for_path(&css_path)
+            .monitor_file(
+                gtk::gio::FileMonitorFlags::NONE,
+                gtk::gio::Cancellable::NONE,
+            )
+            .unwrap();
+        let reload = css.clone();
+        monitor.connect_changed(move |_, _, _, _| {
+            let _ = reload.load_from_path(css_path.to_str().unwrap());
+        });
+        std::mem::forget(monitor);
+        gtk::StyleContext::add_provider_for_screen(
+            &gtk::gdk::Screen::default().unwrap(),
             &css,
             gtk::STYLE_PROVIDER_PRIORITY_USER,
         );
 
-        let bar = gtk::CenterBox::new();
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let mut labels = Vec::new();
-        let left = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let center = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let right = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let spacing = config["spacing"].as_i64().unwrap_or(4) as i32;
+        let left = gtk::Box::new(gtk::Orientation::Horizontal, spacing);
+        let center = gtk::Box::new(gtk::Orientation::Horizontal, spacing);
+        let right = gtk::Box::new(gtk::Orientation::Horizontal, spacing);
         for (key, side) in [
             ("modules-left", &left),
             ("modules-center", &center),
@@ -50,35 +78,41 @@ fn main() {
             for module in config[key].as_array().unwrap() {
                 let name = module.as_str().unwrap();
                 if name == "niri/workspaces" {
-                    side.append(&niri::workspaces());
+                    side.add(&wrap(&niri::workspaces()));
                     continue;
                 }
                 if name == "niri/window" {
-                    side.append(&niri::window_title(&config[name]));
+                    side.add(&wrap(&niri::window_title(&config[name])));
+                    continue;
+                }
+                if name.starts_with("custom/") {
+                    let label = custom::custom(&config[name]);
+                    label.set_widget_name(&name.replace("/", "-"));
+                    side.add(&wrap(&label));
                     continue;
                 }
                 let label = gtk::Label::new(Some(name));
                 // custom/ntif is #custom-notif in css
                 label.set_widget_name(&name.replace("/", "-"));
-                side.append(&label);
+                side.add(&wrap(&label));
                 labels.push((name.to_string(), label, config[name].clone()));
             }
         }
-        bar.set_start_widget(Some(&left));
+        bar.pack_start(&left, false, false, 0);
         bar.set_center_widget(Some(&center));
-        bar.set_end_widget(Some(&right));
-        window.set_child(Some(&bar));
-        window.set_widget_name("waybar");
+        bar.pack_end(&right, false, false, 0);
+        window.add(&bar);
         if let Some(name) = config["name"].as_str() {
-            window.add_css_class(name);
+            window.style_context().add_class(name);
         }
+        window.set_size_request(-1, config["height"].as_i64().unwrap_or(-1) as i32);
         window.init_layer_shell();
         window.set_layer(Layer::Top);
         window.auto_exclusive_zone_enable();
         window.set_anchor(Edge::Top, true);
         window.set_anchor(Edge::Left, true);
         window.set_anchor(Edge::Right, true);
-        window.present();
+        window.show_all();
 
         let mut sys = sysinfo::System::new_all().unwrap();
         gtk::glib::timeout_add_seconds_local(1, move || {

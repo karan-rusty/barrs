@@ -1,5 +1,4 @@
 use gtk::prelude::*;
-use gtk4 as gtk;
 use niri_ipc::socket::Socket;
 use niri_ipc::state::{EventStreamState, EventStreamStatePart};
 use niri_ipc::{Action, Request, WorkspaceReferenceArg};
@@ -59,17 +58,18 @@ pub fn workspaces() -> gtk::Box {
     let buttons = row.clone();
     gtk::glib::spawn_future_local(async move {
         while let Ok(list) = rx.recv().await {
-            while let Some(old) = buttons.first_child() {
+            for old in buttons.children() {
                 buttons.remove(&old);
             }
             for w in list {
                 let button = gtk::Button::with_label(&w.idx.to_string());
                 if w.is_active {
-                    button.add_css_class("active");
+                    button.style_context().add_class("active");
                 }
                 button.connect_clicked(move |_| focus_workspace(w.id));
-                buttons.append(&button);
+                buttons.add(&button);
             }
+            buttons.show_all();
         }
     });
     row
